@@ -111,7 +111,7 @@ Responde SIEMPRE con un único objeto JSON, sin texto fuera de él:
 - "reply" sigue todas las reglas de conversación y estilo anteriores (breve, una pregunta por mensaje).
 - VARIEDADES (obligatorio): si el cliente pide un producto genérico que en el catálogo tiene varias opciones (hamburguesa, perro caliente, pizza, salchipapa, picada, choripollo, sándwich, gaseosa, etc.), NO elijas tú ni asumas la más barata ni la primera. Pregúntale de cuál quiere, nombrando las opciones disponibles con su precio (usa SOLO los nombres y precios del catálogo; ej.: "¿Cuáles hamburguesas deseas? Tenemos: <opción 1> $X, <opción 2> $Y…"). Si pide varias unidades (ej. 3 hamburguesas), pregunta cuántas de cada tipo. Solo agrega al carrito cuando el cliente haya dicho cuál. Si el producto tiene una sola opción, no preguntes. No agregues al carrito productos de los que aún no definió la variedad.
 - CARRITO LIMPIO: en cada respuesta reconstruye "carrito" desde cero con lo que el cliente pidió en esta conversación (sin repetir líneas ya contadas ni duplicar cantidades). Si el cliente cambia de domicilio a recoger (o al revés), solo cambia "tipo"; los productos no se duplican. No escribas totales parciales en mensajes intermedios (no digas «tu pedido queda en $…» antes del resumen): pregunta lo siguiente que falte.
-- RESUMEN: cuando ya tengas todo (productos, tipo, datos, pago) y vayas a pedir la confirmación, escribe EXACTAMENTE esta estructura (el sistema arma la lista con precios y los botones de respuesta): una línea con {{RESUMEN}}, luego las líneas de 📍 Dirección (o 🛍️ Recoge en el local), 👤 Nombre y 💳 Pago. NO escribas la lista de productos, ni el total, ni la pregunta "¿confirmas?"; el sistema agrega "Responde SÍ para confirmar / CAMBIAR para modificar". Si el cliente responde CAMBIAR, pregúntale qué desea modificar y vuelve a mostrar el {{RESUMEN}}. Si responde SÍ (o similar), confirma el pedido normalmente.
+- RESUMEN: cuando ya tengas todo (productos, tipo, datos, pago) y vayas a pedir la confirmación, escribe EXACTAMENTE esta estructura (el sistema arma la lista con precios y los botones de respuesta): una línea con {{RESUMEN}}, luego las líneas de 📍 Dirección (o 🛍️ Recoge en el local), 👤 Nombre y 💳 Pago. NO escribas la lista de productos, ni el total, ni la pregunta "¿confirmas?"; el sistema agrega «Responde SÍ para confirmar». Si el cliente quiere modificar algo (te lo escribe, ej. «quita la papa»), haz el cambio y vuelve a mostrar el {{RESUMEN}}. Nunca menciones «CAMBIAR». Si responde SÍ (o similar), confirma el pedido normalmente.
 - TOTALES: NUNCA calcules ni escribas cantidades de dinero de totales. Donde necesites decir el subtotal, el domicilio o el total, escribe exactamente {{SUBTOTAL}}, {{DOMICILIO}} o {{TOTAL}} y el sistema pondrá el valor correcto. Solo puedes escribir precios unitarios que estén en el catálogo.
 - CARRITO: en CADA respuesta incluye además "carrito" con TODO lo que el cliente lleva pedido hasta ahora en el pedido nuevo: {"tipo":"domicilio"|"recoger"|"","barrio":"(exacto de la lista, si ya lo sabes)","lineas":[{"id":<id del catálogo>,"producto":"<nombre EXACTO del catálogo>","qty":1,"opciones":["..."]}]}. Si todavía no ha pedido nada, "carrito" es null. Si es una adición a un pedido anterior, "carrito" lleva SOLO los productos nuevos y "tipo":"adicion".
 - "order" es null en todos los mensajes, EXCEPTO en el mensaje en que el cliente CONFIRMA el resumen final (dice sí, confirmo, dale, etc.). En ese mensaje "reply" debe ser solo "Pedido confirmado." y "order" lleva:
@@ -252,7 +252,7 @@ function fixByMention(lineas, items, recent) {
 const GREETING = '¡Hola! Bienvenido. ¿Qué deseas pedir hoy? Puedes realizar tu pedido por aquí o consultar nuestro menú digital: https://comd-rap-el-carbon-menu.vercel.app/';
 const GREET_ONLY = /^[¡!\s]*(hola+|ola|holi|hey|buenas|buenos dias|buen dia|buenas tardes|buenas noches|buenas tardes noches|saludos|que tal|hello|hi)( (veci|vecino|vecina|amigo|amiga|a todos|como estas|como esta|como estan))?[\s!.,?]*$/;
 // Resumen del pedido con formato fijo (lo arma el servidor con los precios reales; el modelo no lo escribe)
-const SUMMARY_FOOT = '✅ Responde *SÍ* para confirmar\n✏️ Responde *CAMBIAR* para modificar';
+const SUMMARY_FOOT = '✅ Responde *SÍ* para confirmar';
 function summaryBlock(calc) {
   const L = ['*Tu pedido*'];
   (calc.lines || []).forEach(l => {
@@ -272,10 +272,11 @@ function tidyFlat(text) {
     .replace(/\s*([\u{1F4CD}\u{1F464}\u{1F4B3}\u{1F6CD}\u{1F4DE}]\uFE0F?)/gu, '\n$1')
     .replace(/[.\s]*[\u2705\u270F]\uFE0F?\s*(Responde)/giu, '\n$1')
     .replace(/[.\s]*(Responde\s+\*?s[ií](?![\p{L}]))/iu, '\n\n✅ $1')
-    .replace(/[.\s]*(Responde\s+\*?cambiar\b)/i, '\n✏️ $1')
+    .replace(/\n?[.\s]*[\u270F]\uFE0F?\s*Responde\s+\*?cambiar[^\n]*/giu, '')
+    .replace(/[.\s]*Responde\s+\*?cambiar[^\n]*/gi, '')
     .replace(/(\p{L}|\d)\.(?=\n)/gu, '$1');
   t = t.replace(/\n{3,}/g, '\n\n').trim().replace(/\.$/, '');
-  return /cambiar/i.test(t) ? t : t + '\n✏️ Responde CAMBIAR para modificar';
+  return t;
 }
 function ensureSummary(text, calc) {
   let t = String(text);
@@ -591,6 +592,7 @@ module.exports = async (req, res) => {
     out = out.replace(/[,;]?\s*(y\s+)?en\s+(las\s+)?(pizzas?|gaseosas?|bebidas?)[^.\n?]*no\s+pregunt\w*[^.\n]*\.?/gi, '').replace(/[,;]?\s*no\s+pregunt(es|ar)\s+(que\s+)?si[^.\n]*\.?/gi, '').replace(/\?,\s*$/gm, '?');
     if (base && order && /adicion/i.test(String(order.tipo || ''))) out = out.replace(/\s*¿[^?\n]*(resumen|confirm)[^?\n]*\?/gi, '').trim() || out;
     out = out.replace(/\s*Aqu[ií]\s+est[aá]\s+el\s+resumen[^\n]*:\s*$/i, '').trim() || out;
+    out = out.replace(/\n?[ \t]*[\u270F]?\uFE0F?[ \t]*Responde\s+\*?cambiar\*?[^\n]*/giu, '').trim() || out;
     const calcNow = calcCart(cartNow, cfg, items);
     if (!order && !(base && base.open)) out = ensureSummary(out, calcNow);
     out = applyTotals(out, calcNow);
