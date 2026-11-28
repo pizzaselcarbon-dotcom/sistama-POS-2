@@ -523,7 +523,7 @@ module.exports = async (req, res) => {
     const fxA = L => fixByMention(fx(L), items, recentT);
     if (order && Array.isArray(order.lineas)) order.lineas = /adic/i.test(String(order.tipo || '')) ? fxA(order.lineas) : fx(order.lineas);
     if (carrito && Array.isArray(carrito.lineas)) carrito.lineas = fx(carrito.lineas);
-    const CLAIM = /(?:list[oa]|ya|he|hemos)[,.!\s]*(?:ya\s+)?(?:lo\s+|te\s+lo\s+)?(?:he\s+)?(?:agreg|a[ñn]ad|anot)(?:u[eé]|[eé]|ado|ada|[ií])\b|(?:agreg|a[ñn]ad)(?:u[eé]|[eé]|ado)\s+(?:a|en)\s+tu\s+pedido|avisamos\s+a\s+cocina/i;
+    const CLAIM = /(?:agreg|a[ñn]ad|anot)(?:u[eé]|[eé]|ado|ada|amos)(?![\p{L}])|avisamos\s+a\s+cocina|ya\s+(?:lo|la|los|las)\s+(?:tenemos|tengo)\s+(?:en\s+cuenta|anotad)/iu;
     if (!order && base && CLAIM.test(out)) {
       const cz = (carrito && carrito.lineas && carrito.lineas.length ? carrito : (prev.cart && prev.cart.lineas && prev.cart.lineas.length ? prev.cart : null));
       if (/avisamos\s+a\s+cocina/i.test(out)) order = { tipo: 'cambio', nota: clean(text, 150), lineas: [] };
