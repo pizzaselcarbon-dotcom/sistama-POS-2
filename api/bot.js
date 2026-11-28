@@ -478,6 +478,36 @@ module.exports = async (req, res) => {
       }
     }
 
+    // Pregunta cuánto es todo / pide la cuenta: se arma con el pedido REAL (original + adiciones + cambios), sin depender de la IA
+    const TOTAL_Q = /cu[aá]nto\s+(ser[ií]a|es|va|son|saldr[ií]a|quedar[ií]a|debo|pago|pagar|transfer\w*)|cu[aá]nto\s+(es|ser[ií]a)\s+todo|el\s+total|la\s+cuenta|resumen\s+(del|de\s+mi)\s+pedido|cu[aá]l\s+es\s+el\s+(total|valor)|valor\s+total|total\s+(a|para)\s+(pagar|transferir)/i;
+    if (base && base.st && base.st !== 'cancelled' && prev.lastOrder && TOTAL_Q.test(text) && !(prev.cart && prev.cart.lineas && prev.cart.lineas.length)) {
+      try {
+        const od0 = await db.collection('orders').doc(prev.lastOrder).get();
+        if (od0.exists) {
+          const o0 = od0.data(); let L = (Array.isArray(o0.lines) ? o0.lines : []).filter(l => l && l.id !== 'dom').map(l => ({ id: String(l.id), name: l.name, qty: +l.qty || 1, price: +l.price || 0, mods: l.mods || [] }));
+          const adds = await db.collection('orders').where('addTo', '==', prev.lastOrder).get();
+          adds.docs.map(d => d.data()).filter(x => x.status !== 'cancelled').sort((x, y) => ((x.createdAt && x.createdAt.toMillis ? x.createdAt.toMillis() : 0) - (y.createdAt && y.createdAt.toMillis ? y.createdAt.toMillis() : 0))).forEach(x => {
+            if (x.kind === 'cambio') (x.remove || []).forEach(r => { let n = +r.qty || 1; L.forEach(l => { if (l.id === String(r.id) && n > 0) { const t = Math.min(n, l.qty); l.qty -= t; n -= t; } }); });
+            (Array.isArray(x.lines) ? x.lines : []).filter(l => l && l.id !== 'cambio' && l.id !== 'dom').forEach(l => L.push({ id: String(l.id), name: l.name, qty: +l.qty || 1, price: +l.price || 0, mods: l.mods || [] }));
+          });
+          L = L.filter(l => l.qty > 0);
+          const fee = +o0.fee || 0, sub = L.reduce((a, l) => a + l.price * l.qty, 0), tot = sub + fee;
+          if (tot > 0) {
+            const rows = ['*Tu pedido*'];
+            L.forEach(l => { rows.push(l.qty + ' × ' + l.name + ' — ' + money(l.price * l.qty)); (l.mods || []).forEach(m => rows.push('   └ ' + m)); });
+            if (fee > 0) rows.push('Domicilio — ' + money(fee));
+            rows.push('*Total — ' + money(tot) + '*');
+            const tr = /transfer|nequi|bre|davi/i.test(String(prev.lastInfo && prev.lastInfo.pago || o0.pay || ''));
+            const rec = String(o0.note || '').indexOf('lo paga al domiciliario') >= 0;
+            const outT = rows.join('\n') + (tr ? '\n\n💳 Para transferir: *' + money(rec ? tot - fee : tot) + '*' + (cfg.trInfo ? '\n\n' + cfg.trInfo : '') : '');
+            await ref.set({ msgs: msgs.concat([{ r: 'u', t: text }, { r: 'a', t: outT }]).slice(-30), at: Date.now(), lastOrder: prev.lastOrder, lastInfo: prev.lastInfo || null, lastAt: prev.lastAt || 0 });
+            await mirrorChat(db, key, sender, phoneKnown, q, [{ r: 'u', t: text }, { r: 'a', t: outT }], prev.lastOrder);
+            return res.status(200).json({ replies: [{ message: outT }] });
+          }
+        }
+      } catch (e) { console.error('total', e && e.message); }
+    }
+
     // Fuera de horario (o cerrado a mano): responder CERRADO sin gastar IA, salvo que el cliente ya tenga un pedido abierto
     if ((cfg.open === false || !inHours(cfg)) && !(base && base.open)) {
       // El aviso de cerrado se envía UNA sola vez: si el cliente sigue escribiendo («listo», «gracias»…) no se repite en 8 horas
@@ -560,6 +590,7 @@ module.exports = async (req, res) => {
     if (!order) out = out.replace(/(^|\n)\s*(listo[.,!]*\s*)?tu pedido\s+(queda|es|son|ser[ií]a)\s+(en|de|por)?\s*\$\s?\d(?:[\d.,]*\d)?[.,]?\s*(?=¿)/i, '$1$2');
     out = out.replace(/[,;]?\s*(y\s+)?en\s+(las\s+)?(pizzas?|gaseosas?|bebidas?)[^.\n?]*no\s+pregunt\w*[^.\n]*\.?/gi, '').replace(/[,;]?\s*no\s+pregunt(es|ar)\s+(que\s+)?si[^.\n]*\.?/gi, '').replace(/\?,\s*$/gm, '?');
     if (base && order && /adicion/i.test(String(order.tipo || ''))) out = out.replace(/\s*¿[^?\n]*(resumen|confirm)[^?\n]*\?/gi, '').trim() || out;
+    out = out.replace(/\s*Aqu[ií]\s+est[aá]\s+el\s+resumen[^\n]*:\s*$/i, '').trim() || out;
     const calcNow = calcCart(cartNow, cfg, items);
     if (!order && !(base && base.open)) out = ensureSummary(out, calcNow);
     out = applyTotals(out, calcNow);
