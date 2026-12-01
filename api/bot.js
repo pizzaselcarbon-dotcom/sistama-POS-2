@@ -111,7 +111,7 @@ Responde SIEMPRE con un único objeto JSON, sin texto fuera de él:
 - "reply" sigue todas las reglas de conversación y estilo anteriores (breve, una pregunta por mensaje).
 - VARIEDADES (obligatorio): si el cliente pide un producto genérico que en el catálogo tiene varias opciones (hamburguesa, perro caliente, pizza, salchipapa, picada, choripollo, sándwich, gaseosa, etc.), NO elijas tú ni asumas la más barata ni la primera. Pregúntale de cuál quiere, nombrando las opciones disponibles con su precio (usa SOLO los nombres y precios del catálogo; ej.: "¿Cuáles hamburguesas deseas? Tenemos: <opción 1> $X, <opción 2> $Y…"). Si pide varias unidades (ej. 3 hamburguesas), pregunta cuántas de cada tipo. Solo agrega al carrito cuando el cliente haya dicho cuál. Si el producto tiene una sola opción, no preguntes. No agregues al carrito productos de los que aún no definió la variedad.
 - CARRITO LIMPIO: en cada respuesta reconstruye "carrito" desde cero con lo que el cliente pidió en esta conversación (sin repetir líneas ya contadas ni duplicar cantidades). Si el cliente cambia de domicilio a recoger (o al revés), solo cambia "tipo"; los productos no se duplican. No escribas totales parciales en mensajes intermedios (no digas «tu pedido queda en $…» antes del resumen): pregunta lo siguiente que falte.
-- RESUMEN: cuando ya tengas todo (productos, tipo, datos, pago) y vayas a pedir la confirmación, escribe EXACTAMENTE esta estructura (el sistema arma la lista con precios y los botones de respuesta): una línea con {{RESUMEN}}, luego las líneas de 📍 Dirección (o 🛍️ Recoge en el local), 👤 Nombre y 💳 Pago. NO escribas la lista de productos, ni el total, ni la pregunta "¿confirmas?"; el sistema agrega «Responde SÍ para confirmar». Si el cliente quiere modificar algo (te lo escribe, ej. «quita la papa»), haz el cambio y vuelve a mostrar el {{RESUMEN}}. Nunca menciones «CAMBIAR». Si responde SÍ (o similar), confirma el pedido normalmente.
+- RESUMEN: cuando ya tengas todo (productos, tipo, datos, pago) y vayas a pedir la confirmación, escribe EXACTAMENTE esta estructura (el sistema arma la lista con precios y los botones de respuesta): una línea con {{RESUMEN}}, luego las líneas de 📍 Dirección (o 🛍️ Recoge en el local), 👤 Nombre y 💳 Pago. NO escribas la lista de productos, ni el total, ni la pregunta "¿confirmas?"; el sistema agrega "Responde SÍ para confirmar / CAMBIAR para modificar". Si el cliente responde CAMBIAR, pregúntale qué desea modificar y vuelve a mostrar el {{RESUMEN}}. Si responde SÍ (o similar), confirma el pedido normalmente.
 - TOTALES: NUNCA calcules ni escribas cantidades de dinero de totales. Donde necesites decir el subtotal, el domicilio o el total, escribe exactamente {{SUBTOTAL}}, {{DOMICILIO}} o {{TOTAL}} y el sistema pondrá el valor correcto. Solo puedes escribir precios unitarios que estén en el catálogo.
 - CARRITO: en CADA respuesta incluye además "carrito" con TODO lo que el cliente lleva pedido hasta ahora en el pedido nuevo: {"tipo":"domicilio"|"recoger"|"","barrio":"(exacto de la lista, si ya lo sabes)","lineas":[{"id":<id del catálogo>,"producto":"<nombre EXACTO del catálogo>","qty":1,"opciones":["..."]}]}. Si todavía no ha pedido nada, "carrito" es null. Si es una adición a un pedido anterior, "carrito" lleva SOLO los productos nuevos y "tipo":"adicion".
 - "order" es null en todos los mensajes, EXCEPTO en el mensaje en que el cliente CONFIRMA el resumen final (dice sí, confirmo, dale, etc.). En ese mensaje "reply" debe ser solo "Pedido confirmado." y "order" lleva:
@@ -252,7 +252,7 @@ function fixByMention(lineas, items, recent) {
 const GREETING = '¡Hola! Bienvenido. ¿Qué deseas pedir hoy? Puedes realizar tu pedido por aquí o consultar nuestro menú digital: https://comd-rap-el-carbon-menu.vercel.app/';
 const GREET_ONLY = /^[¡!\s]*(hola+|ola|holi|hey|buenas|buenos dias|buen dia|buenas tardes|buenas noches|buenas tardes noches|saludos|que tal|hello|hi)( (veci|vecino|vecina|amigo|amiga|a todos|como estas|como esta|como estan))?[\s!.,?]*$/;
 // Resumen del pedido con formato fijo (lo arma el servidor con los precios reales; el modelo no lo escribe)
-const SUMMARY_FOOT = '✅ Responde *SÍ* para confirmar';
+const SUMMARY_FOOT = '✅ Responde *SÍ* para confirmar\n✏️ Responde *CAMBIAR* para modificar';
 function summaryBlock(calc) {
   const L = ['*Tu pedido*'];
   (calc.lines || []).forEach(l => {
@@ -272,11 +272,10 @@ function tidyFlat(text) {
     .replace(/\s*([\u{1F4CD}\u{1F464}\u{1F4B3}\u{1F6CD}\u{1F4DE}]\uFE0F?)/gu, '\n$1')
     .replace(/[.\s]*[\u2705\u270F]\uFE0F?\s*(Responde)/giu, '\n$1')
     .replace(/[.\s]*(Responde\s+\*?s[ií](?![\p{L}]))/iu, '\n\n✅ $1')
-    .replace(/\n?[.\s]*[\u270F]\uFE0F?\s*Responde\s+\*?cambiar[^\n]*/giu, '')
-    .replace(/[.\s]*Responde\s+\*?cambiar[^\n]*/gi, '')
+    .replace(/[.\s]*(Responde\s+\*?cambiar\b)/i, '\n✏️ $1')
     .replace(/(\p{L}|\d)\.(?=\n)/gu, '$1');
   t = t.replace(/\n{3,}/g, '\n\n').trim().replace(/\.$/, '');
-  return t;
+  return /cambiar/i.test(t) ? t : t + '\n✏️ Responde CAMBIAR para modificar';
 }
 function ensureSummary(text, calc) {
   let t = String(text);
@@ -522,17 +521,7 @@ module.exports = async (req, res) => {
     // Si el bot acababa de pedir la dirección/barrio y el cliente responde algo corto, ESO es la dirección: no se vuelve a preguntar
     const lastA = [...msgs].reverse().find(m => m.r === 'a');
     const addrAns = !!(lastA && /direcci[oó]n|barrio|ubicaci[oó]n|d[oó]nde\s+(est[aá]s|te|queda)/i.test(lastA.t) && text.length <= 100 && !/\?/.test(text) && !ORDER_WORDS.test(text) && !STATUS_Q.test(text));
-    // Cliente frecuente: se usan sus datos guardados (nombre, teléfono, dirección, barrio, pago) y solo se le pide confirmar
-    let perfilHint = '', pfData = null;
-    try {
-      const ps = await db.collection('bot_clientes').doc(key).get(), pf = ps.exists ? ps.data() : null;
-      if (pf && !(base && base.open) && (pf.name || pf.address || pf.zone)) {
-        pfData = pf;
-        perfilHint = '\n\nCLIENTE CONOCIDO — datos guardados de su último pedido: ' + [pf.name && 'Nombre: ' + pf.name, pf.phone && 'Teléfono: ' + pf.phone, pf.tipo && 'Tipo habitual: ' + pf.tipo, pf.address && 'Dirección: ' + pf.address, pf.zone && 'Barrio/zona: ' + pf.zone, pf.pago && 'Pago habitual: ' + pf.pago].filter(Boolean).join(' · ') +
-          '. REGLAS: NO preguntes nombre, teléfono, dirección, barrio ni medio de pago uno por uno. Saluda por su nombre si lo conoces. Cuando tengas los productos y sepas si es domicilio o recoger, escribe de una vez el {{RESUMEN}} con esos datos guardados (en el order usa su nombre, teléfono, "direccion" y "barrio" guardados y su pago habitual) y debajo las líneas 📍 Dirección (o 🛍️ Recoge en el local), 👤 Nombre y 💳 Pago, más la frase «Si algún dato cambió (dirección, nombre o pago), escríbelo.». El cliente confirma con SÍ. Si dice que es para otra dirección, otro nombre u otro medio de pago, usa lo nuevo en lugar de lo guardado. Si el dato guardado no existe (vacío), pídelo normalmente.';
-      }
-    } catch (e) {}
-    const addrHint = perfilHint + (addrAns ? '\n\nATENCIÓN: acabas de pedir la dirección/barrio y el cliente respondió: «' + text.replace(/[«»]/g, '') + '». Eso ES su dirección (o su barrio). Guárdalo en "direccion" y también en "barrio" (si coincide con la lista úsalo exacto; si no está en la lista, deja ese mismo texto y el equipo confirma la tarifa). NO vuelvas a pedir la dirección ni el barrio: pasa directo al siguiente paso (medio de pago o el resumen).' : '');
+    const addrHint = addrAns ? '\n\nATENCIÓN: acabas de pedir la dirección/barrio y el cliente respondió: «' + text.replace(/[«»]/g, '') + '». Eso ES su dirección (o su barrio). Guárdalo en "direccion" y también en "barrio" (si coincide con la lista úsalo exacto; si no está en la lista, deja ese mismo texto y el equipo confirma la tarifa). NO vuelvas a pedir la dirección ni el barrio: pasa directo al siguiente paso (medio de pago o el resumen).' : '';
     const pc = priceRefs(text, items), pcHint = pc.length ? '\n\nATENCIÓN: el cliente mencionó el valor ' + pc.map(i => money(i.price)).filter((v, k, a) => a.indexOf(v) === k).join(' / ') + ', que en el catálogo corresponde a: ' + pc.map(i => '[' + i.id + '] ' + i.name).join(', ') + '. Si está hablando de un producto que ya pidió (por ejemplo «el hit es el de 6000»), REEMPLAZA ese producto por la variedad de ese precio en el carrito (no lo dejes como estaba ni lo dupliques) y confirma el cambio.' : '';
     const raw = await openai([{ role: 'system', content: systemPrompt(cfg, items, phoneKnown, base, pname) + addrHint + pcHint },
       ...msgs.map(m => ({ role: m.r === 'u' ? 'user' : 'assistant', content: m.t })), { role: 'user', content: text }]);
@@ -544,30 +533,6 @@ module.exports = async (req, res) => {
           { role: 'system', content: 'CORRECCIÓN: el pedido anterior de este cliente SÍ se puede modificar (está EN PREPARACIÓN). Lo que el cliente pide ahora se AGREGA a ese mismo pedido como adición: no digas que no se puede ni pidas un pedido nuevo, y no pidas domicilio/dirección/nombre/pago. Pregunta solo lo que falte del producto (variedad, con todo) o, si ya está claro, envía el "order" de adición de una vez, sin pedir confirmación.' }]);
         const p2 = parseModel(raw2); if (p2.reply) { reply = p2.reply; order = p2.order; carrito = p2.carrito; }
       } catch (e) {}
-    }
-    // Cliente conocido: si el modelo igual vuelve a pedir un dato que ya está guardado, se le corrige y se repite la respuesta
-    if (pfData && !order && !(base && base.open) && !/\b(otra|otro|diferente|distint\w*|cambi\w*|nueva|nuevo)\b/i.test(text)) {
-      const asksName = pfData.name && /(cu[aá]l\s+es\s+tu\s+nombre|tu\s+nombre|c[oó]mo\s+te\s+llamas|a\s+nombre\s+de\s+qui[eé]n)/i.test(reply || '');
-      const asksAddr = (pfData.address || pfData.zone) && /(tu\s+direcci[oó]n|direcci[oó]n\s+(o|de)|tu\s+barrio|cu[aá]l\s+es\s+(tu\s+)?barrio|d[oó]nde\s+(est[aá]s|te\s+(lo\s+)?(llevamos|enviamos)))/i.test(reply || '');
-      const asksPay = pfData.pago && /(efectivo\s+o\s+transferencia|c[oó]mo\s+(vas\s+a\s+)?pag|medio\s+de\s+pago)/i.test(reply || '');
-      const asksTel = pfData.phone && /(tu\s+(n[uú]mero|tel[eé]fono)|n[uú]mero\s+de\s+(contacto|tel[eé]fono))/i.test(reply || '');
-      if ((asksName || asksAddr || asksPay || asksTel) && /\?/.test(reply || '')) {
-        try {
-          const raw6 = await openai([{ role: 'system', content: systemPrompt(cfg, items, phoneKnown, base, pname) + addrHint + pcHint },
-            ...msgs.map(m => ({ role: m.r === 'u' ? 'user' : 'assistant', content: m.t })), { role: 'user', content: text },
-            { role: 'assistant', content: JSON.stringify({ reply }) },
-            { role: 'system', content: 'CORRECCIÓN: este cliente YA tiene datos guardados (nombre, teléfono, dirección/barrio y pago habitual, ver «CLIENTE CONOCIDO»). NO se los pidas. Si ya tienes los productos y sabes si es domicilio o recoger, escribe ahora {{RESUMEN}} con esos datos guardados (y el "carrito" completo). Si falta saber si es domicilio o recoger, pregunta solo eso. Si faltan los productos, pregunta qué desea pedir.' }]);
-          const p6 = parseModel(raw6); if (p6.reply) { reply = p6.reply; order = p6.order; carrito = p6.carrito || carrito; }
-        } catch (e) {}
-      }
-    }
-    // Datos que el modelo dejó vacíos en el pedido se completan con los guardados del cliente
-    if (order && pfData && /^(domicilio|recoger)/i.test(String(order.tipo || ''))) {
-      if (!clean(order.nombre, 80) && pfData.name) order.nombre = pfData.name;
-      if (!clean(order.telefono, 30) && pfData.phone) order.telefono = pfData.phone;
-      if (/^domicilio/i.test(String(order.tipo)) && !clean(order.direccion, 200) && pfData.address) order.direccion = pfData.address;
-      if (/^domicilio/i.test(String(order.tipo)) && !clean(order.barrio, 80) && pfData.zone) order.barrio = pfData.zone;
-      if (!clean(order.pago, 30) && pfData.pago) order.pago = pfData.pago;
     }
     // Si el modelo solo dice "estoy registrando tu pedido" sin mostrar el resumen, se le pide el resumen ya (el cliente no debe tener que escribir "ok")
     if (!order && !(base && base.open) && !/\?/.test(reply || '') && /registr|un\s+momento|un\s+instante|procesand|enseguida|perfecto|ya\s+(lo|te|casi)|estoy\s+(anotando|armando|preparando)|anotad/i.test(reply || '') && !/resumen|responde\s+\*?s[ií]|total/i.test(reply || '')) {
@@ -626,11 +591,10 @@ module.exports = async (req, res) => {
     out = out.replace(/[,;]?\s*(y\s+)?en\s+(las\s+)?(pizzas?|gaseosas?|bebidas?)[^.\n?]*no\s+pregunt\w*[^.\n]*\.?/gi, '').replace(/[,;]?\s*no\s+pregunt(es|ar)\s+(que\s+)?si[^.\n]*\.?/gi, '').replace(/\?,\s*$/gm, '?');
     if (base && order && /adicion/i.test(String(order.tipo || ''))) out = out.replace(/\s*¿[^?\n]*(resumen|confirm)[^?\n]*\?/gi, '').trim() || out;
     out = out.replace(/\s*Aqu[ií]\s+est[aá]\s+el\s+resumen[^\n]*:\s*$/i, '').trim() || out;
-    out = out.replace(/\n?[ \t]*[\u270F]?\uFE0F?[ \t]*Responde\s+\*?cambiar\*?[^\n]*/giu, '').trim() || out;
     const calcNow = calcCart(cartNow, cfg, items);
     if (!order && !(base && base.open)) out = ensureSummary(out, calcNow);
     out = applyTotals(out, calcNow);
-    let orderId = null; let profDoc = null;
+    let orderId = null;
 
     let info = null, addInfo = null;
     if (order && cfg.open === false) out = closedText(cfg);
@@ -658,7 +622,7 @@ module.exports = async (req, res) => {
         if (!doc.lines.length) out = 'Disculpa, no pude registrar el pedido. Una persona del equipo te ayuda enseguida.';
         else {
           const r = await db.collection('orders').add(doc);
-          orderId = r.id; profDoc = doc;
+          orderId = r.id;
           const real = doc.lines.filter(l => !String(l.id).startsWith('x') && l.id !== 'cambio').map(l => ({ id: l.id, name: l.name, qty: l.qty }));
           if (doc.addTo && doc.kind === 'cambio') addInfo = Object.assign({}, prev.lastInfo, { lines: mergeLines(applyRemove(bl, doc.remove), real) });
           else if (doc.addTo && doc.kind === 'adicion') addInfo = Object.assign({}, prev.lastInfo, { lines: mergeLines(bl, real) });
@@ -683,19 +647,6 @@ module.exports = async (req, res) => {
     const hist = msgs.concat([{ r: 'u', t: text }, { r: 'a', t: out }]).slice(-30);
     const save = { msgs: hist, at: Date.now(), lastOrder: prev.lastOrder || null, lastInfo: prev.lastInfo || null, lastAt: prev.lastAt || 0, cart: (!orderId && cartNow) ? cartNow : null };
     if (info) { save.lastOrder = orderId; save.lastInfo = info; save.lastAt = Date.now(); }
-    if (orderId && order && !/adic|camb/i.test(String(order.tipo || '')) && profDoc) { // se recuerdan los datos del cliente para sus próximos pedidos
-      try {
-        const doc = profDoc, nm = goodName(order.nombre), dom = doc.type === 'domicilio', p = {};
-        if (nm) p.name = nm;
-        if (doc.phone && String(doc.phone).replace(/\D/g, '').length >= 10) p.phone = clean(doc.phone, 30);
-        p.tipo = dom ? 'domicilio' : 'recoger';
-        if (dom && doc.address) p.address = clean(doc.address, 200);
-        if (dom && doc.table && doc.table !== PICK) p.zone = clean(doc.table, 60);
-        if (order.pago) p.pago = clean(order.pago, 30);
-        p.at = Date.now();
-        await db.collection('bot_clientes').doc(key).set(p, { merge: true });
-      } catch (e) { console.error('perfil', e && e.message); }
-    }
     else if (addInfo) save.lastInfo = addInfo;
     await ref.set(save);
     await mirrorChat(db, key, sender, phoneKnown || (save.lastInfo && save.lastInfo.phone) || '', q, [{ r: 'a', t: out }], save.lastOrder);
