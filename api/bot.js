@@ -523,10 +523,11 @@ module.exports = async (req, res) => {
     const lastA = [...msgs].reverse().find(m => m.r === 'a');
     const addrAns = !!(lastA && /direcci[oó]n|barrio|ubicaci[oó]n|d[oó]nde\s+(est[aá]s|te|queda)/i.test(lastA.t) && text.length <= 100 && !/\?/.test(text) && !ORDER_WORDS.test(text) && !STATUS_Q.test(text));
     // Cliente frecuente: se usan sus datos guardados (nombre, teléfono, dirección, barrio, pago) y solo se le pide confirmar
-    let perfilHint = '';
+    let perfilHint = '', pfData = null;
     try {
       const ps = await db.collection('bot_clientes').doc(key).get(), pf = ps.exists ? ps.data() : null;
       if (pf && !(base && base.open) && (pf.name || pf.address || pf.zone)) {
+        pfData = pf;
         perfilHint = '\n\nCLIENTE CONOCIDO — datos guardados de su último pedido: ' + [pf.name && 'Nombre: ' + pf.name, pf.phone && 'Teléfono: ' + pf.phone, pf.tipo && 'Tipo habitual: ' + pf.tipo, pf.address && 'Dirección: ' + pf.address, pf.zone && 'Barrio/zona: ' + pf.zone, pf.pago && 'Pago habitual: ' + pf.pago].filter(Boolean).join(' · ') +
           '. REGLAS: NO preguntes nombre, teléfono, dirección, barrio ni medio de pago uno por uno. Saluda por su nombre si lo conoces. Cuando tengas los productos y sepas si es domicilio o recoger, escribe de una vez el {{RESUMEN}} con esos datos guardados (en el order usa su nombre, teléfono, "direccion" y "barrio" guardados y su pago habitual) y debajo las líneas 📍 Dirección (o 🛍️ Recoge en el local), 👤 Nombre y 💳 Pago, más la frase «Si algún dato cambió (dirección, nombre o pago), escríbelo.». El cliente confirma con SÍ. Si dice que es para otra dirección, otro nombre u otro medio de pago, usa lo nuevo en lugar de lo guardado. Si el dato guardado no existe (vacío), pídelo normalmente.';
       }
@@ -543,6 +544,30 @@ module.exports = async (req, res) => {
           { role: 'system', content: 'CORRECCIÓN: el pedido anterior de este cliente SÍ se puede modificar (está EN PREPARACIÓN). Lo que el cliente pide ahora se AGREGA a ese mismo pedido como adición: no digas que no se puede ni pidas un pedido nuevo, y no pidas domicilio/dirección/nombre/pago. Pregunta solo lo que falte del producto (variedad, con todo) o, si ya está claro, envía el "order" de adición de una vez, sin pedir confirmación.' }]);
         const p2 = parseModel(raw2); if (p2.reply) { reply = p2.reply; order = p2.order; carrito = p2.carrito; }
       } catch (e) {}
+    }
+    // Cliente conocido: si el modelo igual vuelve a pedir un dato que ya está guardado, se le corrige y se repite la respuesta
+    if (pfData && !order && !(base && base.open) && !/\b(otra|otro|diferente|distint\w*|cambi\w*|nueva|nuevo)\b/i.test(text)) {
+      const asksName = pfData.name && /(cu[aá]l\s+es\s+tu\s+nombre|tu\s+nombre|c[oó]mo\s+te\s+llamas|a\s+nombre\s+de\s+qui[eé]n)/i.test(reply || '');
+      const asksAddr = (pfData.address || pfData.zone) && /(tu\s+direcci[oó]n|direcci[oó]n\s+(o|de)|tu\s+barrio|cu[aá]l\s+es\s+(tu\s+)?barrio|d[oó]nde\s+(est[aá]s|te\s+(lo\s+)?(llevamos|enviamos)))/i.test(reply || '');
+      const asksPay = pfData.pago && /(efectivo\s+o\s+transferencia|c[oó]mo\s+(vas\s+a\s+)?pag|medio\s+de\s+pago)/i.test(reply || '');
+      const asksTel = pfData.phone && /(tu\s+(n[uú]mero|tel[eé]fono)|n[uú]mero\s+de\s+(contacto|tel[eé]fono))/i.test(reply || '');
+      if ((asksName || asksAddr || asksPay || asksTel) && /\?/.test(reply || '')) {
+        try {
+          const raw6 = await openai([{ role: 'system', content: systemPrompt(cfg, items, phoneKnown, base, pname) + addrHint + pcHint },
+            ...msgs.map(m => ({ role: m.r === 'u' ? 'user' : 'assistant', content: m.t })), { role: 'user', content: text },
+            { role: 'assistant', content: JSON.stringify({ reply }) },
+            { role: 'system', content: 'CORRECCIÓN: este cliente YA tiene datos guardados (nombre, teléfono, dirección/barrio y pago habitual, ver «CLIENTE CONOCIDO»). NO se los pidas. Si ya tienes los productos y sabes si es domicilio o recoger, escribe ahora {{RESUMEN}} con esos datos guardados (y el "carrito" completo). Si falta saber si es domicilio o recoger, pregunta solo eso. Si faltan los productos, pregunta qué desea pedir.' }]);
+          const p6 = parseModel(raw6); if (p6.reply) { reply = p6.reply; order = p6.order; carrito = p6.carrito || carrito; }
+        } catch (e) {}
+      }
+    }
+    // Datos que el modelo dejó vacíos en el pedido se completan con los guardados del cliente
+    if (order && pfData && /^(domicilio|recoger)/i.test(String(order.tipo || ''))) {
+      if (!clean(order.nombre, 80) && pfData.name) order.nombre = pfData.name;
+      if (!clean(order.telefono, 30) && pfData.phone) order.telefono = pfData.phone;
+      if (/^domicilio/i.test(String(order.tipo)) && !clean(order.direccion, 200) && pfData.address) order.direccion = pfData.address;
+      if (/^domicilio/i.test(String(order.tipo)) && !clean(order.barrio, 80) && pfData.zone) order.barrio = pfData.zone;
+      if (!clean(order.pago, 30) && pfData.pago) order.pago = pfData.pago;
     }
     // Si el modelo solo dice "estoy registrando tu pedido" sin mostrar el resumen, se le pide el resumen ya (el cliente no debe tener que escribir "ok")
     if (!order && !(base && base.open) && !/\?/.test(reply || '') && /registr|un\s+momento|un\s+instante|procesand|enseguida|perfecto|ya\s+(lo|te|casi)|estoy\s+(anotando|armando|preparando)|anotad/i.test(reply || '') && !/resumen|responde\s+\*?s[ií]|total/i.test(reply || '')) {
