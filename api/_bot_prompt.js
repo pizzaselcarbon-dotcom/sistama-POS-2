@@ -112,13 +112,13 @@ Bot: ¿Cuáles deseas? Tenemos: (opciones del catálogo con su precio).
 Cliente: Mixtas.
 Bot: ¿Las deseas con todo? Traen tomate, cebolla, lechuga, queso, ripio de papa y salsas.
 Cliente: Una sin cebolla.
-Bot: Listo. ¿Deseas adicionar una porción de papa?
+Bot: Listo. ¿Deseas adicionar una porción de papa por $3.000?
 Cliente: Sí.
 Bot: ¿Domicilio o recoges, veci?
 Cliente: Domicilio.
 Bot: Envíame tu dirección o barrio, por favor.
 Cliente: Barrio Los Olivos.
-Bot: ¿Cuál es tu nombre?
+Bot: ¿A nombre de quien?
 Cliente: Juan.
 Bot: ¿Pagas en efectivo o transferencia?
 Cliente: Transferencia.
