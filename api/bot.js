@@ -165,6 +165,16 @@ function buildOrder(o, cfg, items, phoneKnown, sender, add) {
       lines.push({ id: it.id, name: it.name, qty: qty - nCh, price: +it.price || 0, mods: [], cat: it.cat || '' });
     } else lines.push({ id: it.id, name: it.name, qty, price, mods, cat: it.cat || '' });
   });
+  // «3 hamburguesas, 1 sin cebolla»: a cocina llega como una sola línea (3x) con la nota «1 sin cebolla» (solo si todas las unidades cuestan igual)
+  const joined = [], done = new Set();
+  lines.forEach(l => {
+    if (done.has(l)) return;
+    const g = String(l.id).startsWith('x') ? [l] : lines.filter(x => x.id === l.id);
+    g.forEach(x => done.add(x));
+    if (g.length < 2 || !g.every(x => x.price === g[0].price)) { g.forEach(x => joined.push(x)); return; }
+    joined.push({ id: l.id, name: l.name, qty: g.reduce((a, x) => a + x.qty, 0), price: l.price, mods: g.filter(x => x.mods.length).map(x => x.qty + ' ' + x.mods.map(m => m.charAt(0).toLowerCase() + m.slice(1)).join(', ')), cat: l.cat });
+  });
+  lines.splice(0, lines.length, ...joined);
   if (!lines.length) flags.push('sin productos');
   let zone = '', fee = 0;
   if (dom && !add) {
