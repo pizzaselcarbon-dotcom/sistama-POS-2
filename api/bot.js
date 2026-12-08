@@ -109,6 +109,7 @@ Si el teléfono del cliente figura como NO CONOCIDO, debes pedírselo (para domi
 Responde SIEMPRE con un único objeto JSON, sin texto fuera de él:
 {"reply": "mensaje para el cliente", "carrito": null, "order": null}
 - "reply" sigue todas las reglas de conversación y estilo anteriores (breve, una pregunta por mensaje).
+- SABORES Y OPCIONES (obligatorio): solo existen las opciones que aparecen en el catálogo después de «opciones:» de cada producto. Si el cliente pregunta por sabores, colores, tamaños o variantes, responde ÚNICAMENTE con lo que está en el catálogo. Si el producto no tiene «opciones:», NO tiene sabores ni variantes: dilo claramente («Ese producto no lo manejamos por sabores») y ofrece los productos reales del catálogo con su precio. NUNCA inventes sabores, marcas, tamaños ni productos que no estén en el catálogo.
 - VARIEDADES (obligatorio): si el cliente pide un producto genérico que en el catálogo tiene varias opciones (hamburguesa, perro caliente, pizza, salchipapa, picada, choripollo, sándwich, gaseosa, etc.), NO elijas tú ni asumas la más barata ni la primera. Pregúntale de cuál quiere, nombrando las opciones disponibles con su precio (usa SOLO los nombres y precios del catálogo; ej.: "¿Cuáles hamburguesas deseas? Tenemos: <opción 1> $X, <opción 2> $Y…"). Si pide varias unidades (ej. 3 hamburguesas), pregunta cuántas de cada tipo. Solo agrega al carrito cuando el cliente haya dicho cuál. Si el producto tiene una sola opción, no preguntes. No agregues al carrito productos de los que aún no definió la variedad.
 - CARRITO LIMPIO: en cada respuesta reconstruye "carrito" desde cero con lo que el cliente pidió en esta conversación (sin repetir líneas ya contadas ni duplicar cantidades). Si el cliente cambia de domicilio a recoger (o al revés), solo cambia "tipo"; los productos no se duplican. No escribas totales parciales en mensajes intermedios (no digas «tu pedido queda en $…» antes del resumen): pregunta lo siguiente que falte.
 - RESUMEN: cuando ya tengas todo (productos, tipo, datos, pago) y vayas a pedir la confirmación, escribe EXACTAMENTE esta estructura (el sistema arma la lista con precios y los botones de respuesta): una línea con {{RESUMEN}}, luego las líneas de 📍 Dirección (o 🛍️ Recoge en el local), 👤 Nombre y 💳 Pago. NO escribas la lista de productos, ni el total, ni la pregunta "¿confirmas?"; el sistema agrega «Responde SÍ para confirmar». Si el cliente quiere modificar algo (te lo escribe, ej. «quita la papa»), haz el cambio y vuelve a mostrar el {{RESUMEN}}. Nunca menciones «CAMBIAR». Si responde SÍ (o similar), confirma el pedido normalmente.
@@ -277,7 +278,9 @@ function fixByMention(lineas, items, recent) {
 }
 // Saludo fijo: es lo primero que envía el bot en una conversación nueva
 const GREETING = '¡Hola! Bienvenido. ¿Qué deseas pedir hoy? Puedes realizar tu pedido por aquí o consultar nuestro menú digital: https://comd-rap-el-carbon-menu.vercel.app/';
-const GREET_ONLY = /^[¡!\s]*(hola+|ola|holi|hey|buenas|buenos dias|buen dia|buenas tardes|buenas noches|buenas tardes noches|saludos|que tal|hello|hi)( (veci|vecino|vecina|amigo|amiga|a todos|como estas|como esta|como estan))?[\s!.,?]*$/;
+const GREET_ONLY = /^(?:[¡!\s,.]*(?:hola+|ola|holi|hey|buenas|buenos|buen|dias|dia|tardes|noches|saludos|que tal|como estas|como esta|como estan|hello|hi|veci|vecino|vecina|amigo|amiga|a todos|por favor|y|un saludo)(?![a-z]))+[\s!.,?]*$/;
+// respuesta del modelo que es solo otro saludo (para no enviar el saludo dos veces)
+const GREET_REPLY = /^[¡!\s]*(hola|buenas|bienvenid|buen\s+d[ií]a)/i;
 // Resumen del pedido con formato fijo (lo arma el servidor con los precios reales; el modelo no lo escribe)
 const SUMMARY_FOOT = '✅ Responde *SÍ* para confirmar';
 function summaryBlock(calc) {
@@ -579,6 +582,18 @@ module.exports = async (req, res) => {
         } catch (e) {}
       }
     }
+    // Pregunta por sabores: se responde con las opciones reales del catálogo (el modelo a veces inventa sabores que no se venden)
+    if (!order && /\bsabor(es)?\b/.test(norm(text))) {
+      const tx = ' ' + norm(text) + ' ';
+      const fam = items.filter(it => { const w = norm(it.name).split(/[^a-z0-9]+/)[0]; return w && w.length >= 3 && tx.includes(' ' + w); });
+      if (fam.length) {
+        const brand = String(fam[0].name).split(/\s+/)[0];
+        const opts = [...new Set(fam.flatMap(it => groupsOf(it, cfg.mods).flatMap(m => (m.opts || []).map(o => o.n))))];
+        reply = opts.length
+          ? 'De ' + brand + ' tenemos estas opciones:\n' + opts.map(o => '• ' + o).join('\n') + '\n\n¿Cuál prefieres?'
+          : brand + ' no lo manejamos por sabores. Tenemos:\n' + fam.map(it => '• ' + it.name + ' — ' + money(it.price)).join('\n') + '\n\n¿Cuál deseas?';
+      }
+    }
     let out = reply || 'Un momento, por favor.';
     // Red de seguridad: si el bot dice que agregó/cambió algo pero olvidó enviar el "order", se crea con el carrito conocido
     const ctxT = norm([reply, text].concat(msgs.slice(-3).map(m => m.t)).join(' '));
@@ -676,7 +691,7 @@ module.exports = async (req, res) => {
     // Primer mensaje de una conversación nueva: siempre sale primero el saludo fijo
     let parts = [out];
     if (!msgs.length && !orderId && !(order && cfg.open === false)) {
-      if (GREET_ONLY.test(norm(text))) { out = GREETING; parts = [GREETING]; }
+      if (GREET_ONLY.test(norm(text)) || (GREET_REPLY.test(out) && /qu[eé]\s+(deseas|desea|quieres|quiere|te\s+gustar[ií]a|se\s+te\s+antoja)|en\s+qu[eé]\s+(te\s+)?(puedo|podemos)\s+ayudar|bienvenid/i.test(out) && out.length < 260 && !/\$|\d/.test(out))) { out = GREETING; parts = [GREETING]; }
       else { parts = [GREETING, out]; out = GREETING + '\n\n' + out; }
     }
     const hist = msgs.concat([{ r: 'u', t: text }, { r: 'a', t: out }]).slice(-30);
