@@ -110,6 +110,7 @@ Responde SIEMPRE con un único objeto JSON, sin texto fuera de él:
 {"reply": "mensaje para el cliente", "carrito": null, "order": null}
 - "reply" sigue todas las reglas de conversación y estilo anteriores (breve, una pregunta por mensaje).
 - SABORES Y OPCIONES (obligatorio): solo existen las opciones que aparecen en el catálogo después de «opciones:» de cada producto. Si el cliente pregunta por sabores, colores, tamaños o variantes, responde ÚNICAMENTE con lo que está en el catálogo. Si el producto no tiene «opciones:», NO tiene sabores ni variantes: dilo claramente («Ese producto no lo manejamos por sabores») y ofrece los productos reales del catálogo con su precio. NUNCA inventes sabores, marcas, tamaños ni productos que no estén en el catálogo.
+- «ME REGALAS»: en Colombia «me regalas…», «me colaboras con…», «me vendes…», «me das…» significa PEDIR un producto (se paga normalmente). Tómalo como un pedido. NUNCA respondas que no regalamos productos ni lo tomes como una petición de algo gratis.
 - VARIEDADES (obligatorio): si el cliente pide un producto genérico que en el catálogo tiene varias opciones (hamburguesa, perro caliente, pizza, salchipapa, picada, choripollo, sándwich, gaseosa, etc.), NO elijas tú ni asumas la más barata ni la primera. Pregúntale de cuál quiere, nombrando las opciones disponibles con su precio (usa SOLO los nombres y precios del catálogo; ej.: "¿Cuáles hamburguesas deseas? Tenemos: <opción 1> $X, <opción 2> $Y…"). Si pide varias unidades (ej. 3 hamburguesas), pregunta cuántas de cada tipo. Solo agrega al carrito cuando el cliente haya dicho cuál. Si el producto tiene una sola opción, no preguntes. No agregues al carrito productos de los que aún no definió la variedad.
 - CARRITO LIMPIO: en cada respuesta reconstruye "carrito" desde cero con lo que el cliente pidió en esta conversación (sin repetir líneas ya contadas ni duplicar cantidades). Si el cliente cambia de domicilio a recoger (o al revés), solo cambia "tipo"; los productos no se duplican. No escribas totales parciales en mensajes intermedios (no digas «tu pedido queda en $…» antes del resumen): pregunta lo siguiente que falte.
 - RESUMEN: cuando ya tengas todo (productos, tipo, datos, pago) y vayas a pedir la confirmación, escribe EXACTAMENTE esta estructura (el sistema arma la lista con precios y los botones de respuesta): una línea con {{RESUMEN}}, luego las líneas de 📍 Dirección (o 🛍️ Recoge en el local), 👤 Nombre y 💳 Pago. NO escribas la lista de productos, ni el total, ni la pregunta "¿confirmas?"; el sistema agrega «Responde SÍ para confirmar». Si el cliente quiere modificar algo (te lo escribe, ej. «quita la papa»), haz el cambio y vuelve a mostrar el {{RESUMEN}}. Nunca menciones «CAMBIAR». Si responde SÍ (o similar), confirma el pedido normalmente.
@@ -438,6 +439,8 @@ module.exports = async (req, res) => {
   if (!q || typeof q.message !== 'string' || !q.sender) return res.status(400).json({ error: 'mensaje inválido' });
   if (q.isGroup === true || q.isGroup === 'true') return res.status(200).json({ replies: [] });
   const text = clean(q.message, 800), sender = clean(q.sender, 60);
+  // En Colombia «me regalas / me colaboras con / me vendes» es una forma amable de PEDIR (no piden gratis): el modelo lo recibe como «quiero»
+  const askText = text.replace(/\b(me\s+regalas?|me\s+regalan|reg[aá]lame|reg[aá]lanos|me\s+colaboras?\s+con|me\s+colaboran\s+con|me\s+vendes?|me\s+vendan|me\s+das|me\s+dan|me\s+env[ií]as?|me\s+mandas?|me\s+traes?)(?![\p{L}])/giu, 'quiero');
   if (!text) return res.status(200).json({ replies: [] });
 
   try {
@@ -560,12 +563,12 @@ module.exports = async (req, res) => {
     const addrHint = (addrAns ? '\n\nATENCIÓN: acabas de pedir la dirección/barrio y el cliente respondió: «' + text.replace(/[«»]/g, '') + '». Eso ES su dirección (o su barrio). Guárdalo en "direccion" y también en "barrio" (si coincide con la lista úsalo exacto; si no está en la lista, deja ese mismo texto y el equipo confirma la tarifa). NO vuelvas a pedir la dirección ni el barrio: pasa directo al siguiente paso (medio de pago o el resumen).' : '');
     const pc = priceRefs(text, items), pcHint = pc.length ? '\n\nATENCIÓN: el cliente mencionó el valor ' + pc.map(i => money(i.price)).filter((v, k, a) => a.indexOf(v) === k).join(' / ') + ', que en el catálogo corresponde a: ' + pc.map(i => '[' + i.id + '] ' + i.name).join(', ') + '. Si está hablando de un producto que ya pidió (por ejemplo «el hit es el de 6000»), REEMPLAZA ese producto por la variedad de ese precio en el carrito (no lo dejes como estaba ni lo dupliques) y confirma el cambio.' : '';
     const raw = await openai([{ role: 'system', content: systemPrompt(cfg, items, phoneKnown, base, pname) + addrHint + pcHint },
-      ...msgs.map(m => ({ role: m.r === 'u' ? 'user' : 'assistant', content: m.t })), { role: 'user', content: text }]);
+      ...msgs.map(m => ({ role: m.r === 'u' ? 'user' : 'assistant', content: m.t })), { role: 'user', content: askText }]);
     let { reply, order, carrito } = parseModel(raw);
     if (base && base.open && !order && /no\s+se\s+puede\s+(modificar|cambiar|agregar)|ya\s+no\s+(se\s+puede|puedo)|(hacer|haz|hagas)\s+un\s+(nuevo|otro)\s+pedido|nuevo\s+pedido/i.test(reply || '')) {
       // el modelo se equivocó: el pedido SÍ se puede ampliar; se le corrige y se repite la respuesta una vez
       try {
-        const raw2 = await openai([{ role: 'system', content: systemPrompt(cfg, items, phoneKnown, base, pname) + addrHint }, ...msgs.map(m => ({ role: m.r === 'u' ? 'user' : 'assistant', content: m.t })), { role: 'user', content: text },
+        const raw2 = await openai([{ role: 'system', content: systemPrompt(cfg, items, phoneKnown, base, pname) + addrHint }, ...msgs.map(m => ({ role: m.r === 'u' ? 'user' : 'assistant', content: m.t })), { role: 'user', content: askText },
           { role: 'system', content: 'CORRECCIÓN: el pedido anterior de este cliente SÍ se puede modificar (está EN PREPARACIÓN). Lo que el cliente pide ahora se AGREGA a ese mismo pedido como adición: no digas que no se puede ni pidas un pedido nuevo, y no pidas domicilio/dirección/nombre/pago. Pregunta solo lo que falte del producto (variedad, con todo) o, si ya está claro, envía el "order" de adición de una vez, sin pedir confirmación.' }]);
         const p2 = parseModel(raw2); if (p2.reply) { reply = p2.reply; order = p2.order; carrito = p2.carrito; }
       } catch (e) {}
@@ -576,7 +579,7 @@ module.exports = async (req, res) => {
       if (cz) {
         try {
           const raw3 = await openai([{ role: 'system', content: systemPrompt(cfg, items, phoneKnown, base, pname) + addrHint + pcHint },
-            ...msgs.map(m => ({ role: m.r === 'u' ? 'user' : 'assistant', content: m.t })), { role: 'user', content: text },
+            ...msgs.map(m => ({ role: m.r === 'u' ? 'user' : 'assistant', content: m.t })), { role: 'user', content: askText },
             { role: 'system', content: 'CORRECCIÓN: ya tienes los datos del pedido. NO digas «estoy registrando tu pedido» ni «un momento». En ESTE mismo mensaje escribe {{RESUMEN}} y debajo solo las líneas de datos (📍 Dirección o 🛍️ Recoge en el local, 👤 Nombre, 💳 Pago) e incluye el "carrito" completo. Si te falta algún dato, pregúntalo.' }]);
           const p3 = parseModel(raw3); if (p3.reply) { reply = p3.reply; order = p3.order; carrito = p3.carrito || carrito; }
         } catch (e) {}
@@ -611,7 +614,7 @@ module.exports = async (req, res) => {
       else { // no hay carrito: se le pide al modelo que envíe el order que olvidó
         try {
           const raw4 = await openai([{ role: 'system', content: systemPrompt(cfg, items, phoneKnown, base, pname) + addrHint + pcHint },
-            ...msgs.map(m => ({ role: m.r === 'u' ? 'user' : 'assistant', content: m.t })), { role: 'user', content: text },
+            ...msgs.map(m => ({ role: m.r === 'u' ? 'user' : 'assistant', content: m.t })), { role: 'user', content: askText },
             { role: 'assistant', content: JSON.stringify({ reply: out }) },
             { role: 'system', content: 'CORRECCIÓN: acabas de decir que agregaste algo al pedido pero NO enviaste "order". Responde de nuevo con la misma frase corta y envía ahora "order" con "tipo":"adicion" y SOLO las líneas nuevas que el cliente acaba de confirmar (id del catálogo, qty y opciones).' }]);
           const p4 = parseModel(raw4); if (p4.order && p4.order.lineas && p4.order.lineas.length) { order = p4.order; order.lineas = fxA(order.lineas); }
@@ -624,7 +627,7 @@ module.exports = async (req, res) => {
       && /\b(otro|otra|otros|otras|m[aá]s|tambi[eé]n|agr[eé]ga\w*|a[ñn]ad\w*|env[ií]ame|m[aá]ndame|quiero|pido)\b/i.test(String(order.nota || '') + ' ' + text) && !/\b(cambi\w*|quit\w*|en\s+vez|en\s+lugar|mejor)\b/i.test(text)) {
       try {
         const raw5 = await openai([{ role: 'system', content: systemPrompt(cfg, items, phoneKnown, base, pname) + addrHint + pcHint },
-          ...msgs.map(m => ({ role: m.r === 'u' ? 'user' : 'assistant', content: m.t })), { role: 'user', content: text },
+          ...msgs.map(m => ({ role: m.r === 'u' ? 'user' : 'assistant', content: m.t })), { role: 'user', content: askText },
           { role: 'assistant', content: JSON.stringify({ reply, order }) },
           { role: 'system', content: 'CORRECCIÓN: lo que pidió el cliente es AGREGAR un producto, no un cambio. Responde de nuevo con "order" de "tipo":"adicion" y en "lineas" el producto nuevo con su id del catálogo, "producto" (nombre exacto), qty y opciones (por ejemplo «sin cebolla» va en "opciones" o "nota" de esa línea). Si no estás seguro de cuál producto del catálogo es (por ejemplo dijo «perro sencillo» y hay varios perros), NO envíes order: pregúntale de cuál quiere, mostrando las opciones con precio.' }]);
         const p5 = parseModel(raw5);
