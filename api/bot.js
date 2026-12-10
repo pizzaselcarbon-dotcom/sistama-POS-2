@@ -337,6 +337,19 @@ function ensureSummary(text, calc) {
   if (pago) K.push('💳 Pago: ' + pago);
   return summaryBlock(calc) + (K.length ? '\n' + K.join('\n') : '') + '\n\n' + SUMMARY_FOOT;
 }
+// Si el modelo dice solo «¡Perfecto!» pero ya están todos los datos (dirección, nombre, pago) y no mostró el resumen, se arma el resumen con lo que el cliente respondió
+function scrapeInfo(conv) {
+  const o = { dir: '', nom: '', pago: '' };
+  for (let i = 0; i + 1 < conv.length; i++) {
+    if (conv[i].r !== 'a' || conv[i + 1].r !== 'u') continue;
+    const q = norm(conv[i].t), a = clean(conv[i + 1].t, 160);
+    if (!a || /\?\s*$/.test(a)) continue;
+    if (/\b(pagas|pago|efectivo o transfer|transferencia o efectivo|como pagas)\b/.test(q) && /efectivo|transfer|nequi|bre-?b|davi/i.test(a)) o.pago = /efectivo/i.test(a) ? 'Efectivo' : 'Transferencia';
+    else if (/a nombre|tu nombre|como te llamas|nombre de quien/.test(q)) o.nom = a.replace(/^(a nombre de|me llamo|soy|mi nombre es)\s+/i, '');
+    else if (/direccion|barrio/.test(q) && !/domicilio o recog/.test(q)) o.dir = a;
+  }
+  return o;
+}
 function applyTotals(text, calc) {
   let t = String(text);
   if (calc) {
@@ -646,6 +659,13 @@ module.exports = async (req, res) => {
     out = out.replace(/\n?[ \t]*[\u270F]?\uFE0F?[ \t]*Responde\s+\*?cambiar\*?[^\n]*/giu, '').trim() || out;
     const calcNow = calcCart(cartNow, cfg, items);
     if (!order && !(base && base.open)) out = ensureSummary(out, calcNow);
+    if (!order && !(base && base.open) && calcNow && !/responde\s+\*?s[ií]|pedido confirmado/i.test(out) && !/\?/.test(out)) {
+      const inf = scrapeInfo(msgs.concat([{ r: 'u', t: text }]));
+      if (inf.nom && inf.pago && (inf.dir || !calcNow.dom)) {
+        const K = [calcNow.dom ? '📍 Dirección: ' + inf.dir : '🛍️ Recoge en el local', '👤 Nombre: ' + inf.nom, '💳 Pago: ' + inf.pago];
+        out = summaryBlock(calcNow) + '\n' + K.join('\n') + '\n\n' + SUMMARY_FOOT;
+      }
+    }
     out = applyTotals(out, calcNow);
     let orderId = null;
 
