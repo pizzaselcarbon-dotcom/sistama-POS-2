@@ -47,6 +47,19 @@ function stripPapaOffer(t) {
   const r = keep.join('').replace(/\n{3,}/g, '\n\n').trim();
   return /[\p{L}\p{N}]/u.test(r) ? r : '¿Deseas algo más para tu pedido?';
 }
+// «¿Con todo?» solo aplica a hamburguesas, perros calientes y sándwiches: en cualquier otro producto se quita la pregunta (y su descripción de ingredientes)
+const WITHALL_OK = /hamburgues|perro|hot\s?dog|s[aá]ndwich|sandwich/i;
+function dropWithAll(t, eligible, mixed) {
+  const parts = String(t).match(/[^\n]+?(?:[.!?]+(?=\s|$)|$)\s*|\n+/gm) || [String(t)];
+  let drop = false, changed = false;
+  const keep = parts.filter(p => {
+    const q = /con\s+todo|sin\s+ingredientes/i.test(p) && /[¿?]/.test(p);
+    if (q && (!eligible || (mixed && !WITHALL_OK.test(p)) || /pizza|choripollo|salchipapa|picada|gaseosa|bebida|jugo|\bhit\b/i.test(p))) { drop = true; changed = true; return false; }
+    if (drop && /^\s*(trae|lleva|incluye|viene|tiene)\b/i.test(p)) { changed = true; return false; }
+    drop = false; return true;
+  });
+  return { text: keep.join('').replace(/\n{3,}/g, '\n\n').trim(), changed };
+}
 function catalogText(cfg, items) {
   return items.map(it => {
     const off = it.stock != null && +it.stock <= 0;
@@ -112,6 +125,8 @@ Responde SIEMPRE con un único objeto JSON, sin texto fuera de él:
 - SABORES Y OPCIONES (obligatorio): solo existen las opciones que aparecen en el catálogo después de «opciones:» de cada producto. Si el cliente pregunta por sabores, colores, tamaños o variantes, responde ÚNICAMENTE con lo que está en el catálogo. Si el producto no tiene «opciones:», NO tiene sabores ni variantes: dilo claramente («Ese producto no lo manejamos por sabores») y ofrece los productos reales del catálogo con su precio. NUNCA inventes sabores, marcas, tamaños ni productos que no estén en el catálogo.
 - «ME REGALAS»: en Colombia «me regalas…», «me colaboras con…», «me vendes…», «me das…» significa PEDIR un producto (se paga normalmente). Tómalo como un pedido. NUNCA respondas que no regalamos productos ni lo tomes como una petición de algo gratis.
 - VARIEDADES (obligatorio): si el cliente pide un producto genérico que en el catálogo tiene varias opciones (hamburguesa, perro caliente, pizza, salchipapa, picada, choripollo, sándwich, gaseosa, etc.), NO elijas tú ni asumas la más barata ni la primera. Pregúntale de cuál quiere, nombrando las opciones disponibles con su precio (usa SOLO los nombres y precios del catálogo; ej.: "¿Cuáles hamburguesas deseas? Tenemos: <opción 1> $X, <opción 2> $Y…"). Si pide varias unidades (ej. 3 hamburguesas), pregunta cuántas de cada tipo. Solo agrega al carrito cuando el cliente haya dicho cuál. Si el producto tiene una sola opción, no preguntes. No agregues al carrito productos de los que aún no definió la variedad.
+- RECOGER (obligatorio): si el cliente va a recoger en el local (dice «recojo», «paso a recoger», «yo paso», «voy por él»…), NO le pidas dirección, barrio, punto de referencia ni ubicación. Solo falta su nombre (si no lo tienes) y la forma de pago. «tipo» es «recoger».
+- «SÍ» SUELTO: si el cliente responde solo «sí»/«ok»/«dale» a una pregunta de «¿Domicilio o recoges?», NO asumas domicilio ni recoger: vuelve a preguntar «¿Domicilio o recoges, veci?».
 - CARRITO LIMPIO: en cada respuesta reconstruye "carrito" desde cero con lo que el cliente pidió en esta conversación (sin repetir líneas ya contadas ni duplicar cantidades). Si el cliente cambia de domicilio a recoger (o al revés), solo cambia "tipo"; los productos no se duplican. No escribas totales parciales en mensajes intermedios (no digas «tu pedido queda en $…» antes del resumen): pregunta lo siguiente que falte.
 - RESUMEN: cuando ya tengas todo (productos, tipo, datos, pago) y vayas a pedir la confirmación, escribe EXACTAMENTE esta estructura (el sistema arma la lista con precios y los botones de respuesta): una línea con {{RESUMEN}}, luego las líneas de 📍 Dirección (o 🛍️ Recoge en el local), 👤 Nombre y 💳 Pago. NO escribas la lista de productos, ni el total, ni la pregunta "¿confirmas?"; el sistema agrega «Responde SÍ para confirmar». Si el cliente quiere modificar algo (te lo escribe, ej. «quita la papa»), haz el cambio y vuelve a mostrar el {{RESUMEN}}. Nunca menciones «CAMBIAR». Si responde SÍ (o similar), confirma el pedido normalmente.
 - TOTALES: NUNCA calcules ni escribas cantidades de dinero de totales. Donde necesites decir el subtotal, el domicilio o el total, escribe exactamente {{SUBTOTAL}}, {{DOMICILIO}} o {{TOTAL}} y el sistema pondrá el valor correcto. Solo puedes escribir precios unitarios que estén en el catálogo.
@@ -572,12 +587,57 @@ module.exports = async (req, res) => {
 
     // Si el bot acababa de pedir la dirección/barrio y el cliente responde algo corto, ESO es la dirección: no se vuelve a preguntar
     const lastA = [...msgs].reverse().find(m => m.r === 'a');
-    const addrAns = !!(lastA && /direcci[oó]n|barrio|ubicaci[oó]n|d[oó]nde\s+(est[aá]s|te|queda)/i.test(lastA.t) && text.length <= 100 && !/\?/.test(text) && !ORDER_WORDS.test(text) && !STATUS_Q.test(text));
+    // ¿El cliente dijo que va a RECOGER? (gana lo último que dijo: recoger o domicilio)
+    const PICK_RE = /\b(recojo|recoger|recogerlo|recogeria|recogemos|paso\s+(a|por)\s+(recoger|buscar|el|ella|lo|alla)|yo\s+paso|yo\s+(lo\s+)?(busco|recojo)|voy\s+(por|a\s+recoger)|lo\s+(busco|recojo)|para\s+recoger|en\s+el\s+local|ya\s+voy)\b/, DELIV_RE = /\b(domicilio|envio|enviar|enviamelo|mandamelo|llevenmelo|llevarlo|que\s+lo\s+traigan|a\s+mi\s+casa)\b/;
+    let wantsPickup = false;
+    for (const t of [text].concat(msgs.filter(m => m.r === 'u').map(m => m.t).reverse())) { const n = norm(t); const p = PICK_RE.test(n), d = DELIV_RE.test(n); if (p || d) { wantsPickup = p && !d ? true : (p && d ? n.search(PICK_RE) > n.search(DELIV_RE) : false); break; } }
+    // «Sí» suelto después de «¿Domicilio o recoges?»: no se adivina, se vuelve a preguntar
+    if (!(base && base.open) && lastA && /domicilio\s+o\s+recog/i.test(lastA.t) && /^\s*(s[ií]+|ok|okey|vale|dale|listo|claro|bueno|de\s+una|porfa|por\s+favor)[\s.!]*$/i.test(text)) {
+      const out0 = '¿Domicilio o recoges, veci? 🛵🛍️';
+      await ref.set({ msgs: msgs.concat([{ r: 'u', t: text }, { r: 'a', t: out0 }]).slice(-30), at: Date.now(), lastOrder: prev.lastOrder || null, lastInfo: prev.lastInfo || null, lastAt: prev.lastAt || 0, cart: prev.cart || null });
+      await mirrorChat(db, key, sender, phoneKnown, q, [{ r: 'a', t: out0 }], prev.lastOrder || '');
+      return res.status(200).json({ replies: [{ message: out0 }] });
+    }
+    const addrAns = !wantsPickup && !!(lastA && /direcci[oó]n|barrio|ubicaci[oó]n|d[oó]nde\s+(est[aá]s|te|queda)/i.test(lastA.t) && text.length <= 100 && !/\?/.test(text) && !ORDER_WORDS.test(text) && !STATUS_Q.test(text));
     const addrHint = (addrAns ? '\n\nATENCIÓN: acabas de pedir la dirección/barrio y el cliente respondió: «' + text.replace(/[«»]/g, '') + '». Eso ES su dirección (o su barrio). Guárdalo en "direccion" y también en "barrio" (si coincide con la lista úsalo exacto; si no está en la lista, deja ese mismo texto y el equipo confirma la tarifa). NO vuelvas a pedir la dirección ni el barrio: pasa directo al siguiente paso (medio de pago o el resumen).' : '');
     const pc = priceRefs(text, items), pcHint = pc.length ? '\n\nATENCIÓN: el cliente mencionó el valor ' + pc.map(i => money(i.price)).filter((v, k, a) => a.indexOf(v) === k).join(' / ') + ', que en el catálogo corresponde a: ' + pc.map(i => '[' + i.id + '] ' + i.name).join(', ') + '. Si está hablando de un producto que ya pidió (por ejemplo «el hit es el de 6000»), REEMPLAZA ese producto por la variedad de ese precio en el carrito (no lo dejes como estaba ni lo dupliques) y confirma el cambio.' : '';
-    const raw = await openai([{ role: 'system', content: systemPrompt(cfg, items, phoneKnown, base, pname) + addrHint + pcHint },
+    const pickHint = (wantsPickup && !(base && base.open)) ? '\n\nATENCIÓN: el cliente YA dijo que va a RECOGER en el local. «tipo» = «recoger». NO pidas dirección, barrio, punto de referencia ni ubicación. Pregunta solo lo que falte: nombre (si no lo tienes) y forma de pago; cuando tengas todo, muestra el {{RESUMEN}} con 🛍️ Recoge en el local.' : '';
+    const raw = await openai([{ role: 'system', content: systemPrompt(cfg, items, phoneKnown, base, pname) + addrHint + pcHint + pickHint },
       ...msgs.map(m => ({ role: m.r === 'u' ? 'user' : 'assistant', content: m.t })), { role: 'user', content: askText }]);
     let { reply, order, carrito } = parseModel(raw);
+    // Respaldo: el cliente va a recoger y el modelo igual pide dirección/barrio → se corrige (una vez) y, si insiste, se pregunta lo que falta
+    if (wantsPickup && !order && !(base && base.open) && /direcci[oó]n|barrio|referencia|ubicaci[oó]n|d[oó]nde\s+(est[aá]s|te)/i.test(reply || '') && /\?/.test(reply || '')) {
+      try {
+        const rawP = await openai([{ role: 'system', content: systemPrompt(cfg, items, phoneKnown, base, pname) + pickHint },
+          ...msgs.map(m => ({ role: m.r === 'u' ? 'user' : 'assistant', content: m.t })), { role: 'user', content: askText },
+          { role: 'system', content: 'CORRECCIÓN: el cliente va a RECOGER en el local: NO pidas dirección, barrio ni referencia. Pregunta solo lo que falte (nombre o forma de pago) o, si ya tienes todo, muestra el {{RESUMEN}} con 🛍️ Recoge en el local. Incluye el "carrito" con "tipo":"recoger".' }]);
+        const pP = parseModel(rawP); if (pP.reply) { reply = pP.reply; order = pP.order; carrito = pP.carrito || carrito; }
+      } catch (e) {}
+      if (/direcci[oó]n|barrio|referencia|ubicaci[oó]n|d[oó]nde\s+(est[aá]s|te)/i.test(reply || '') && !order) {
+        const inf0 = scrapeInfo(msgs.concat([{ r: 'u', t: text }]));
+        reply = !inf0.nom ? '¿A nombre de quién dejamos el pedido?' : '¿Pagas en efectivo o transferencia?';
+      }
+    }
+    // Respaldo: el modelo pregunta «¿con todo?» por un producto que no lleva esa pregunta (pizzas, choripollo, etc.)
+    if (!order && /con\s+todo/i.test(reply || '')) {
+      const cz0 = (carrito && carrito.lineas && carrito.lineas.length ? carrito : prev.cart) || null;
+      const elig = !!(cz0 && (cz0.lineas || []).some(l => { const it = items.find(i => String(i.id) === String(l.id)); return it && WITHALL_OK.test((it.cat || '') + ' ' + (it.name || '')); }));
+      const lns = (cz0 && cz0.lineas) || [];
+      const mixed = lns.some(l => { const it = items.find(i => String(i.id) === String(l.id)); return it && !WITHALL_OK.test((it.cat || '') + ' ' + (it.name || '')); });
+      const dw = dropWithAll(reply, elig || (!cz0 && WITHALL_OK.test(norm(text))), mixed);
+      if (dw.changed) {
+        reply = dw.text;
+        if (!/[\p{L}\p{N}]/u.test(reply.replace(/^(listo|perfecto|claro|ok)[.,!\s]*/i, '')) || reply.length < 12) {
+          try {
+            const rawW = await openai([{ role: 'system', content: systemPrompt(cfg, items, phoneKnown, base, pname) + addrHint + pcHint + (typeof pickHint === 'string' ? pickHint : '') },
+              ...msgs.map(m => ({ role: m.r === 'u' ? 'user' : 'assistant', content: m.t })), { role: 'user', content: askText },
+              { role: 'system', content: 'CORRECCIÓN: NO preguntes «¿con todo?» para pizzas, choripollo, salchipapas, picadas ni bebidas (solo para hamburguesas, perros y sándwiches). Continúa con lo siguiente que falte: «¿Domicilio o recoges, veci?» si aún no lo sabes, luego los datos y el pago, o el {{RESUMEN}} si ya tienes todo. Incluye el "carrito" completo.' }]);
+            const pW = parseModel(rawW); if (pW.reply) { reply = dropWithAll(pW.reply, false).text || pW.reply; order = pW.order || order; carrito = pW.carrito || carrito; }
+          } catch (e) {}
+          if (!/[\p{L}\p{N}]/u.test(reply) || reply.length < 12) reply = '¿Domicilio o recoges, veci?';
+        }
+      }
+    }
     if (base && base.open && !order && /no\s+se\s+puede\s+(modificar|cambiar|agregar)|ya\s+no\s+(se\s+puede|puedo)|(hacer|haz|hagas)\s+un\s+(nuevo|otro)\s+pedido|nuevo\s+pedido/i.test(reply || '')) {
       // el modelo se equivocó: el pedido SÍ se puede ampliar; se le corrige y se repite la respuesta una vez
       try {
