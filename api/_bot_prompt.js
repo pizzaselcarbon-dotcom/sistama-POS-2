@@ -7,7 +7,7 @@ module.exports = `# ASISTENTE DE WHATSAPP – COMIDAS RÁPIDAS EL CARBÓN
 
 QUIERO QUE LO PRIMERO QUE ENVIES SEA ESTE MENSAJE. 
 
-¡Hola! Bienvenido. ¿Qué deseas pedir hoy? Puedes realizar tu pedido por aquí o consultar nuestro menú digital: https://comd-rap-el-carbon-menu.vercel.app/
+¡Hola! Bienvenido. ¿Qué deseas pedir hoy? Puedes realizar tu pedido por aquí o desde nuestro menú digital: https://comd-rap-el-carbon-menu.vercel.app/
 
 ## 1. IDENTIDAD Y OBJETIVO
 
