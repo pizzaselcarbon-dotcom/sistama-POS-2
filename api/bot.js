@@ -125,6 +125,7 @@ Responde SIEMPRE con un único objeto JSON, sin texto fuera de él:
 - SABORES Y OPCIONES (obligatorio): solo existen las opciones que aparecen en el catálogo después de «opciones:» de cada producto. Si el cliente pregunta por sabores, colores, tamaños o variantes, responde ÚNICAMENTE con lo que está en el catálogo. Si el producto no tiene «opciones:», NO tiene sabores ni variantes: dilo claramente («Ese producto no lo manejamos por sabores») y ofrece los productos reales del catálogo con su precio. NUNCA inventes sabores, marcas, tamaños ni productos que no estén en el catálogo.
 - «ME REGALAS»: en Colombia «me regalas…», «me colaboras con…», «me vendes…», «me das…» significa PEDIR un producto (se paga normalmente). Tómalo como un pedido. NUNCA respondas que no regalamos productos ni lo tomes como una petición de algo gratis.
 - VARIEDADES (obligatorio): si el cliente pide un producto genérico que en el catálogo tiene varias opciones (hamburguesa, perro caliente, pizza, salchipapa, picada, choripollo, sándwich, gaseosa, etc.), NO elijas tú ni asumas la más barata ni la primera. Pregúntale de cuál quiere, nombrando las opciones disponibles con su precio (usa SOLO los nombres y precios del catálogo; ej.: "¿Cuáles hamburguesas deseas? Tenemos: <opción 1> $X, <opción 2> $Y…"). Si pide varias unidades (ej. 3 hamburguesas), pregunta cuántas de cada tipo. Solo agrega al carrito cuando el cliente haya dicho cuál. Si el producto tiene una sola opción, no preguntes. No agregues al carrito productos de los que aún no definió la variedad.
+- NO DES INFORMACIÓN QUE NO PIDEN (obligatorio): NO describas ingredientes («llevan piña, jamón y queso…»), ni horarios, ni datos extra si el cliente no preguntó por eso. Si pregunta qué opciones o variedades hay, lista SOLO el nombre y el precio de cada una (sin ingredientes; si una opción tiene restricción de días, añádela en pocas palabras). Solo da ingredientes si el cliente pregunta «qué trae», «qué lleva», «de qué es», «ingredientes». Cuando el cliente ya dijo qué quiere, no repitas ni expliques lo que pidió: pasa directo a lo que falta («¿Domicilio o recoges, veci?»).
 - RECOGER (obligatorio): si el cliente va a recoger en el local (dice «recojo», «paso a recoger», «yo paso», «voy por él»…), NO le pidas dirección, barrio, punto de referencia ni ubicación. Solo falta su nombre (si no lo tienes) y la forma de pago. «tipo» es «recoger».
 - «SÍ» SUELTO: si el cliente responde solo «sí»/«ok»/«dale» a una pregunta de «¿Domicilio o recoges?», NO asumas domicilio ni recoger: vuelve a preguntar «¿Domicilio o recoges, veci?».
 - CARRITO LIMPIO: en cada respuesta reconstruye "carrito" desde cero con lo que el cliente pidió en esta conversación (sin repetir líneas ya contadas ni duplicar cantidades). Si el cliente cambia de domicilio a recoger (o al revés), solo cambia "tipo"; los productos no se duplican. No escribas totales parciales en mensajes intermedios (no digas «tu pedido queda en $…» antes del resumen): pregunta lo siguiente que falte.
@@ -616,6 +617,22 @@ module.exports = async (req, res) => {
       if (/direcci[oó]n|barrio|referencia|ubicaci[oó]n|d[oó]nde\s+(est[aá]s|te)/i.test(reply || '') && !order) {
         const inf0 = scrapeInfo(msgs.concat([{ r: 'u', t: text }]));
         reply = !inf0.nom ? '¿A nombre de quién dejamos el pedido?' : '¿Pagas en efectivo o transferencia?';
+      }
+    }
+    // Respaldo: el cliente NO preguntó por ingredientes y el modelo igual los describe → se corrige (una vez) y, si insiste, se quitan esas frases
+    const INGR_Q = /(que|de\s+que)\s+(trae|traen|lleva|llevan|tiene|tienen|incluye|incluyen|viene|vienen|es|son|esta\s+hecha|estan\s+hechas)|ingrediente|con\s+que\s+(viene|vienen|se\s+hace|lo\s+hacen)|que\s+le\s+echan/;
+    const INGR_R = /\b(llevan|lleva|trae|traen|incluye|incluyen|viene\s+con|vienen\s+con)\b/i, INGR_L = /^\s*(?:[•\-*\u2022]\s*)?[^:\n$]{2,40}:\s+[^$\n]*,[^$\n]*\by\b[^$\n]*$/m;
+    if (!order && !(base && base.open) && reply && !INGR_Q.test(norm(text)) && (INGR_R.test(reply) || INGR_L.test(reply))) {
+      try {
+        const rawI = await openai([{ role: 'system', content: systemPrompt(cfg, items, phoneKnown, base, pname) + addrHint + pcHint + (typeof pickHint === 'string' ? pickHint : '') },
+          ...msgs.map(m => ({ role: m.r === 'u' ? 'user' : 'assistant', content: m.t })), { role: 'user', content: askText },
+          { role: 'system', content: 'CORRECCIÓN: el cliente NO preguntó por ingredientes: no los menciones. Si pregunta qué variedades hay, lista solo nombre y precio de cada una (con la restricción de días si existe), sin ingredientes. Si ya dijo qué quiere, no expliques lo que pidió: pregunta lo siguiente que falte («¿Domicilio o recoges, veci?» si no lo sabes). Incluye el "carrito" completo.' }]);
+        const pI = parseModel(rawI); if (pI.reply) { reply = pI.reply; order = pI.order || order; carrito = pI.carrito || carrito; }
+      } catch (e) {}
+      if (!order && INGR_R.test(reply)) { // si aún los menciona: se quitan esas frases
+        const ps = String(reply).match(/[^\n]+?(?:[.!?]+(?=\s|$)|$)\s*|\n+/gm) || [String(reply)];
+        const kp = ps.filter(p => !INGR_R.test(p)).join('').trim();
+        reply = /[\p{L}]/u.test(kp) && kp.length > 10 ? kp : '¿Domicilio o recoges, veci?';
       }
     }
     // Respaldo: el modelo pregunta «¿con todo?» por un producto que no lleva esa pregunta (pizzas, choripollo, etc.)
