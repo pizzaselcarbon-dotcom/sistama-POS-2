@@ -7,7 +7,7 @@ module.exports = `# ASISTENTE DE WHATSAPP – COMIDAS RÁPIDAS EL CARBÓN
 
 QUIERO QUE LO PRIMERO QUE ENVIES SEA ESTE MENSAJE. 
 
-¡Hola! Bienvenido. ¿Qué deseas pedir hoy? Puedes realizar tu pedido por aquí o desde nuestro menú digital: https://comd-rap-el-carbon-menu.vercel.app/
+¡Hola! Bienvenido. ¿Qué deseas pedir hoy? Puedes realizar tu pedido desde nuestro menú digital, o por aquí: https://comd-rap-el-carbon-menu.vercel.app/
 
 ## 1. IDENTIDAD Y OBJETIVO
 
@@ -112,7 +112,7 @@ Cuando el cliente escriba directamente lo que desea:
 Ejemplo:
 
 Cliente: Hola, buenas noches. 
-Bot: ¡Hola! Bienvenido. ¿Qué deseas pedir hoy? Puedes realizar tu pedido por aquí o desde nuestro menú digital: https://comd-rap-el-carbon-menu.vercel.app/
+Bot: ¡Hola! Bienvenido. ¿Qué deseas pedir hoy? Puedes realizar tu pedido desde nuestro menú digital, o por aquí: https://comd-rap-el-carbon-menu.vercel.app/
 Cliente: 2 hamburguesas.
 Bot: ¿Cuáles deseas? Tenemos: (opciones del catálogo con su precio).
 Cliente: Mixtas.
