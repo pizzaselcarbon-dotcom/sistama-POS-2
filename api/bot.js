@@ -294,7 +294,7 @@ function fixByMention(lineas, items, recent) {
   });
 }
 // Saludo fijo: es lo primero que envía el bot en una conversación nueva
-const GREETING = '¡Hola! Bienvenido. ¿Qué deseas pedir hoy? Puedes realizar tu pedido por aquí o desde nuestro menú digital: https://comd-rap-el-carbon-menu.vercel.app/';
+const GREETING = '¡Hola! Bienvenido. ¿Qué deseas pedir hoy? Puedes realizar tu pedido desde nuestro menú digital, o por aquí: https://comd-rap-el-carbon-menu.vercel.app/';
 const GREET_ONLY = /^(?:[¡!\s,.]*(?:hola+|ola|holi|hey|buenas|buenos|buen|dias|dia|tardes|noches|saludos|que tal|como estas|como esta|como estan|hello|hi|veci|vecino|vecina|amigo|amiga|a todos|por favor|y|un saludo)(?![a-z]))+[\s!.,?]*$/;
 // respuesta del modelo que es solo otro saludo (para no enviar el saludo dos veces)
 const GREET_REPLY = /^[¡!\s]*(hola|buenas|bienvenid|buen\s+d[ií]a)/i;
