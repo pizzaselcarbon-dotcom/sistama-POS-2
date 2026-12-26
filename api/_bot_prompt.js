@@ -112,7 +112,7 @@ Cuando el cliente escriba directamente lo que desea:
 Ejemplo:
 
 Cliente: Hola, buenas noches. 
-Bot: ¡Hola! Bienvenido. ¿Qué deseas pedir hoy? Puedes realizar tu pedido por aquí o consultar nuestro menú digital: https://comd-rap-el-carbon-menu.vercel.app/
+Bot: ¡Hola! Bienvenido. ¿Qué deseas pedir hoy? Puedes realizar tu pedido por aquí o desde nuestro menú digital: https://comd-rap-el-carbon-menu.vercel.app/
 Cliente: 2 hamburguesas.
 Bot: ¿Cuáles deseas? Tenemos: (opciones del catálogo con su precio).
 Cliente: Mixtas.
